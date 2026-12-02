@@ -66,3 +66,52 @@ describe("Вызов модели: ждём не дольше 300 мс, при �
     assert.equal(signal?.aborted, true);
   });
 });
+
+describe("Ответ модели: тема delivery, pricing или other и непустой черновик, иначе → manual_review", () => {
+  for (const marker of ["[bad-json]", "[bad-topic]", "[empty-draft]"]) {
+    it(`${marker} → manual_review`, async () => {
+      assert.deepEqual(await triage(`Где мой заказ? ${marker}`, classify), MANUAL_REVIEW);
+    });
+  }
+
+  const unsuitableOutputs = [
+    ["JSON null", "null"],
+    ["JSON-массив", "[]"],
+    ["JSON-строка", JSON.stringify("delivery")],
+    ["нет темы", JSON.stringify({ draft: "Спасибо за обращение." })],
+    ["тема в другом регистре", JSON.stringify({ topic: "Delivery", draft: "Спасибо за обращение." })],
+    ["нет черновика", JSON.stringify({ topic: "delivery" })],
+    ["черновик не строка", JSON.stringify({ topic: "delivery", draft: 42 })],
+  ];
+
+  for (const [name, output] of unsuitableOutputs) {
+    it(`неподходящий ответ (${name}) → manual_review`, async () => {
+      assert.deepEqual(await triage("Где мой заказ?", async () => output), MANUAL_REVIEW);
+    });
+  }
+
+  it("заявка про цену → ready, тема pricing", async () => {
+    assert.deepEqual(await triage("Какая цена у тарифа?", classify), {
+      status: "ready",
+      topic: "pricing",
+      draft: "Спасибо за обращение. Уточним детали заявки.",
+    });
+  });
+
+  it("прочая заявка → ready, тема other", async () => {
+    assert.deepEqual(await triage("Здравствуйте, вопрос по договору", classify), {
+      status: "ready",
+      topic: "other",
+      draft: "Спасибо за обращение. Уточним детали заявки.",
+    });
+  });
+
+  it("лишние поля из ответа модели, включая status, в ответ не попадают", async () => {
+    const model = async () => JSON.stringify({ status: "sent", topic: "other", draft: "Ответ клиенту", debug: true });
+    assert.deepEqual(await triage("Где мой заказ?", model), {
+      status: "ready",
+      topic: "other",
+      draft: "Ответ клиенту",
+    });
+  });
+});
